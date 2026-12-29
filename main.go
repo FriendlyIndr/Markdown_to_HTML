@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"html/template"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/yuin/goldmark"
 )
@@ -29,6 +31,52 @@ type pageData struct {
 	Body  template.HTML
 }
 
+func convertMarkdown(inputPath, outputPath, title string) error {
+	// Read the Markdown file
+	mdBytes, err := os.ReadFile(inputPath)
+	if err != nil {
+		return fmt.Errorf("read markdown: %w", err)
+	}
+
+	// Convert Markdown to HTML
+	var htmlBuf bytes.Buffer
+	if err := goldmark.New().Convert(mdBytes, &htmlBuf); err != nil {
+		return fmt.Errorf("convert markdown: %w", err)
+	}
+
+	// Parse HTML template
+	tmpl, err := template.New("page").Parse(pageTemplate)
+	if err != nil {
+		return fmt.Errorf("parse template: %w", err)
+	}
+
+	// Prepare template data
+	data := pageData{
+		Title: title,
+		Body:  template.HTML(htmlBuf.String()),
+	}
+
+	// Execute template
+	var outBuf bytes.Buffer
+	if err := tmpl.Execute(&outBuf, data); err != nil {
+		return fmt.Errorf("execute template: %w", err)
+	}
+
+	// Create output directory if necessary
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+
+	// Write HTML output
+	if err := os.WriteFile(outputPath, outBuf.Bytes(), 0644); err != nil {
+		return fmt.Errorf("write html: %w", err)
+	}
+
+	fmt.Printf("Converted: %s -> %s\n", inputPath, outputPath)
+
+	return nil
+}
+
 func main() {
 
 	// Check if the correct number of command-line arguments is provided
@@ -40,49 +88,59 @@ func main() {
 	// Get the input and output file paths from command-line arguments
 	inputPath, outputPath := os.Args[1], os.Args[2]
 
-	// Use the input file name as the default title if no title is provided
-	title := inputPath
-	if len(os.Args) > 3 {
-		title = os.Args[3]
-	}
-
-	// Read the Markdown file
-	mdBytes, err := os.ReadFile(inputPath)
+	info, err := os.Stat(inputPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "read markdown: %v\n", err)
+		fmt.Fprintf(os.Stderr, "input error: %v\n", err)
 		os.Exit(1)
 	}
 
-	// Convert Markdown to HTML using Goldmark
-	var htmlBuf bytes.Buffer
-	if err := goldmark.New().Convert(mdBytes, &htmlBuf); err != nil {
-		fmt.Fprintf(os.Stderr, "convert markdown: %v\n", err)
-		os.Exit(1)
+	// Single Markdown file
+	if !info.IsDir() {
+		title := inputPath
+		if len(os.Args) > 3 {
+			title = os.Args[3]
+		}
+
+		if err := convertMarkdown(inputPath, outputPath, title); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+
+		return
 	}
 
-	// Create and parse the HTML template
-	tmpl, err := template.New("page").Parse(pageTemplate)
+	// Directory: recursively convert all Markdown files
+	err = filepath.WalkDir(inputPath, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if d.IsDir() {
+			return nil
+		}
+
+		if strings.ToLower(filepath.Ext(path)) != ".md" {
+			return nil
+		}
+
+		// Preserve directory structure
+		relPath, err := filepath.Rel(inputPath, path)
+		if err != nil {
+			return err
+		}
+
+		// Change .md extension to .html
+		relOutput := strings.TrimSuffix(relPath, filepath.Ext(relPath)) + ".html"
+		htmlPath := filepath.Join(outputPath, relOutput)
+
+		// Use filename as page title
+		title := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+
+		return convertMarkdown(path, htmlPath, title)
+	})
+
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "parse template: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Prepare the data for the template and execute it
-	var outBuf bytes.Buffer
-	// Create a pageData struct with the title and converted HTML body
-	data := pageData{
-		Title: title,
-		Body:  template.HTML(htmlBuf.String()),
-	}
-	// Execute the template with the provided data and write the output to a buffer
-	if err := tmpl.Execute(&outBuf, data); err != nil {
-		fmt.Fprintf(os.Stderr, "execute template: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Write the final HTML output to the specified output file
-	if err := os.WriteFile(outputPath, outBuf.Bytes(), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "write html: %v\n", err)
+		fmt.Fprintf(os.Stderr, "directory conversion error: %v\n", err)
 		os.Exit(1)
 	}
 }
