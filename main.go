@@ -14,6 +14,7 @@ const pageTemplate = `<!doctype html>
 <head>
   <meta charset="utf-8">
   <title>{{.Title}}</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main>
