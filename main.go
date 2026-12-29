@@ -29,12 +29,17 @@ type pageData struct {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintf(os.Stderr, "usage: %s <input.md> <output.html>\n", os.Args[0])
+	if len(os.Args) < 3 || len(os.Args) > 4 {
+		fmt.Fprintf(os.Stderr, "usage: %s <input.md> <output.html> [title]\n", os.Args[0])
 		os.Exit(1)
 	}
 
 	inputPath, outputPath := os.Args[1], os.Args[2]
+
+	title := inputPath
+	if len(os.Args) > 3 {
+		title = os.Args[3]
+	}
 
 	mdBytes, err := os.ReadFile(inputPath)
 	if err != nil {
@@ -56,7 +61,7 @@ func main() {
 
 	var outBuf bytes.Buffer
 	data := pageData{
-		Title: inputPath,
+		Title: title,
 		Body:  template.HTML(htmlBuf.String()),
 	}
 	if err := tmpl.Execute(&outBuf, data); err != nil {
